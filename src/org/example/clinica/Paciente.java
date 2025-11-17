@@ -20,31 +20,65 @@ public class Paciente extends SimProcess {
 
         double tempoChegada = presentTime().getTimeAsDouble();
 
-        // escolhe consultório e fila
-        int idxConsultorio = model.escolherConsultorio(urgente);
-        ProcessQueue<Paciente> fila = model.getFilas()[idxConsultorio];
+        // 1. escolhe a FILA (se múltiplas) ou a fila 0 (se única)
+        int idxFila = model.escolherConsultorio(urgente);
+        ProcessQueue<Paciente> fila = model.getFilas()[idxFila];
 
-        // entra na fila
+        // 2. entra na fila
         fila.insert(this);
-        model.atualizarMaxFila(idxConsultorio, fila.size());
+        // Atualiza a métrica de tamanho máximo para a fila em que entrou
+        model.atualizarMaxFila(idxFila, fila.size());
 
-        // espera sua vez e servidor livre
-        while (fila.first() != this || model.isConsultorioOcupado(idxConsultorio)) {
-            passivate();
+        // 3. Espera sua vez E servidor livre
+        int idxConsultorioAtendimento = -1;
+
+        if (model.isFilaUnica()) {
+            // *** LÓGICA DE FILA ÚNICA ***
+            // Espera ser o primeiro da fila E ter QUALQUER consultório livre
+            while (true) {
+                boolean algumConsultorioLivre = false;
+                // Procura um consultório livre
+                for (int i = 0; i < model.getNumConsultorios(); i++) {
+                    if (!model.isConsultorioOcupado(i)) {
+                        algumConsultorioLivre = true;
+                        idxConsultorioAtendimento = i; // Encontrou o consultório 'i'
+                        break;
+                    }
+                }
+
+                // Se é o primeiro da fila E achou um consultório livre, pode sair
+                if (fila.first() == this && algumConsultorioLivre) {
+                    break;
+                }
+
+                // Se não, dorme (passivate)
+                passivate();
+            }
+
+        } else {
+            // *** LÓGICA DE MÚLTIPLAS FILAS (Antiga) ***
+            // A fila [i] corresponde ao consultório [i]
+            idxConsultorioAtendimento = idxFila;
+
+            // Espera ser o primeiro da fila E o SEU consultório estar livre
+            while (fila.first() != this || model.isConsultorioOcupado(idxConsultorioAtendimento)) {
+                passivate();
+            }
         }
 
-        // sai da fila para atendimento
+
+        // 4. Sai da fila para atendimento
         fila.remove(this);
         double inicioAtendimento = presentTime().getTimeAsDouble();
         double tempoEspera = inicioAtendimento - tempoChegada;
 
-        // *** MODIFICAÇÃO AQUI ***
-        // Informa ao modelo o tempo de espera e se era urgente
-        model.registrarTempoEspera(idxConsultorio, tempoEspera, this.urgente);
+        // 5. Registra métricas (usando o índice do consultório que ATENDEU)
+        model.registrarTempoEspera(idxConsultorioAtendimento, tempoEspera, this.urgente);
 
-        model.setConsultorioOcupado(idxConsultorio, true);
+        // 6. Ocupa o consultório
+        model.setConsultorioOcupado(idxConsultorioAtendimento, true);
 
-        // tempo de atendimento
+        // 7. tempo de atendimento
         double tempoAtendimento;
         if (urgente) {
             tempoAtendimento = model.getDistAtendimentoUrgente().sample();
@@ -54,10 +88,11 @@ public class Paciente extends SimProcess {
 
         hold(new TimeSpan(tempoAtendimento));
 
-        // libera consultório
-        model.setConsultorioOcupado(idxConsultorio, false);
+        // 8. libera consultório
+        model.setConsultorioOcupado(idxConsultorioAtendimento, false);
 
-        // acorda próximo da fila, se houver
+        // 9. acorda próximo da fila, se houver
+        // (tanto em fila única quanto múltipla, só precisa acordar o próximo da MESMA fila)
         if (!fila.isEmpty()) {
             Paciente prox = fila.first();
             prox.activate();

@@ -68,7 +68,6 @@ public class    ClinicaModel extends Model {
     public void init() {
 
         // filas e servidores
-        filas = (ProcessQueue<Paciente>[]) new ProcessQueue[numConsultorios];
         consultorioOcupado = new boolean[numConsultorios];
         maxFilaConsultorio = new int[numConsultorios];
 
@@ -78,18 +77,38 @@ public class    ClinicaModel extends Model {
         qtdAtendidosLeve = new long[numConsultorios];
         somaTempoEsperaLeve = new double[numConsultorios];
 
+        // *** LÓGICA DE FILA ÚNICA/MÚLTIPLA ***
+        filas = (ProcessQueue<Paciente>[]) new ProcessQueue[numConsultorios];
+
+        if (filaUnica) {
+            // Fila única: Apenas a fila [0] é usada para entrada
+            filas[0] = new ProcessQueue<Paciente>(this, "FilaUnica", true, true);
+            // As outras (1..N-1) são criadas "vazias" (não traçadas/reportadas)
+            // para evitar NullPointerException se alguma lógica tentar acessá-las
+            // (embora a lógica do Paciente deva impedir isso).
+            for (int i = 1; i < numConsultorios; i++) {
+                filas[i] = new ProcessQueue<Paciente>(this, "FilaConsultorio_" + (i + 1) + "_unused", false, false);
+            }
+        } else {
+            // Múltiplas filas (comportamento antigo)
+            for (int i = 0; i < numConsultorios; i++) {
+                filas[i] = new ProcessQueue<Paciente>(this,
+                        "FilaConsultorio_" + (i + 1),
+                        true,
+                        true);
+            }
+        }
+
+        // Inicializa todos os consultórios e métricas (sempre N)
         for (int i = 0; i < numConsultorios; i++) {
-            filas[i] = new ProcessQueue<Paciente>(this,
-                    "FilaConsultorio_" + (i + 1),
-                    true,
-                    true);
             consultorioOcupado[i] = false;
-            maxFilaConsultorio[i] = 0;
+            maxFilaConsultorio[i] = 0; // Se fila única, só maxFilaConsultorio[0] será usado
             qtdAtendidosUrgente[i] = 0L;
             somaTempoEsperaUrgente[i] = 0.0;
             qtdAtendidosLeve[i] = 0L;
             somaTempoEsperaLeve[i] = 0.0;
         }
+
 
         // *** MUDANÇA AQUI ***
         // dist de chegadas: usa o parâmetro do modelo
@@ -155,9 +174,16 @@ public class    ClinicaModel extends Model {
 
     /**
      * Escolhe o consultório para o paciente.
-     * Por enquanto: sempre o consultório com menor fila.
+     * Se filaUnica = true, retorna 0 (índice da fila única).
+     * Se filaUnica = false, retorna o índice da menor fila (0 a N-1).
      */
     public synchronized int escolherConsultorio(boolean urgente) {
+        // *** LÓGICA DE FILA ÚNICA ***
+        if (filaUnica) {
+            return 0; // Todos os pacientes usam a fila no índice 0
+        }
+
+        // Lógica antiga (múltiplas filas): sempre o consultório com menor fila.
         int melhor = 0;
         int menorFila = filas[0].size();
         for (int i = 1; i < numConsultorios; i++) {
@@ -182,6 +208,10 @@ public class    ClinicaModel extends Model {
 
     // ========= métricas =========
 
+    /**
+     * Atualiza o tamanho máximo da fila.
+     * Se filaUnica=true, idxConsultorio será sempre 0.
+     */
     public synchronized void atualizarMaxFila(int idxConsultorio, int tamanhoFilaAtual) {
         if (tamanhoFilaAtual > maxFilaConsultorio[idxConsultorio]) {
             maxFilaConsultorio[idxConsultorio] = tamanhoFilaAtual;
@@ -190,6 +220,7 @@ public class    ClinicaModel extends Model {
 
     /**
      * Registra o tempo de espera, separando por tipo de paciente.
+     * O idxConsultorio é o do SERVIDOR que atendeu.
      */
     public synchronized void registrarTempoEspera(int idxConsultorio, double tempoEspera, boolean isUrgente) {
         if (isUrgente) {

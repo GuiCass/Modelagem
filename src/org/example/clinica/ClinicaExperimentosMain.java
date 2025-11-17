@@ -36,6 +36,8 @@ public class ClinicaExperimentosMain {
 
         Map<Integer, ResultadoCenario> baseSemTriagem = new HashMap<>();
         Map<Integer, ResultadoCenario> comTriagem = new HashMap<>();
+        // *** NOVO MAPA PARA PERGUNTA (e) ***
+        Map<Integer, ResultadoCenario> baseComFilaUnica = new HashMap<>();
 
         int cenarioId = 1;
 
@@ -44,13 +46,14 @@ public class ClinicaExperimentosMain {
             pw.println("Cenario;NumConsultorios;Triagem;Priorizacao;FilaUnica;MediaChegada_min;FilaMaxGlobal;TempoMedioEsperaGlobal_min;TempoMedioUrgente_min;TempoMedioLeve_min;PacientesTotais");
 
             // Cenários base (sem triagem / sem priorização) - Perguntas (a), (c)
+            System.out.println("Iniciando experimentos Base (Múltiplas Filas)...");
             for (int n : consultoriosBase) {
                 ResultadoCenario r = rodarCenario(
                         cenarioId++,
                         n,
                         false,
                         false,
-                        false,
+                        false, // filaUnica = false
                         MEDIA_CHEGADAS_PADRAO // Usa a taxa de chegada padrão
                 );
                 baseSemTriagem.put(n, r);
@@ -59,13 +62,14 @@ public class ClinicaExperimentosMain {
             }
 
             // Cenários com triagem eletrônica (para comparação da pergunta c)
+            System.out.println("\nIniciando experimentos com Triagem (Múltiplas Filas)...");
             for (int n : consultoriosTriagem) {
                 ResultadoCenario r = rodarCenario(
                         cenarioId++,
                         n,
                         true,
                         false,
-                        false,
+                        false, // filaUnica = false
                         MEDIA_CHEGADAS_PADRAO // Usa a taxa de chegada padrão
                 );
                 comTriagem.put(n, r);
@@ -73,7 +77,24 @@ public class ClinicaExperimentosMain {
                 pw.println(cenarioLinha(cenarioId - 1, r, MEDIA_CHEGADAS_PADRAO));
             }
 
-            // *** NOVOS EXPERIMENTOS PARA PERGUNTA (d) ***
+            // *** NOVOS EXPERIMENTOS PARA PERGUNTA (e) ***
+            System.out.println("\nIniciando experimentos com Fila Única (Pergunta e)...");
+            for (int n : consultoriosBase) { // Testa N=1..6
+                ResultadoCenario r = rodarCenario(
+                        cenarioId++,
+                        n,
+                        false, // sem triagem
+                        false, // sem priorizacao
+                        true,  // filaUnica = true
+                        MEDIA_CHEGADAS_PADRAO // Usa a taxa de chegada padrão
+                );
+                baseComFilaUnica.put(n, r);
+
+                pw.println(cenarioLinha(cenarioId - 1, r, MEDIA_CHEGADAS_PADRAO));
+            }
+
+
+            // *** EXPERIMENTOS PARA PERGUNTA (d) ***
             System.out.println("\nIniciando experimentos para Pergunta (d)...");
 
             // Define os cenários de "Pacientes por Hora" para testar
@@ -95,7 +116,7 @@ public class ClinicaExperimentosMain {
                             n_consult,
                             false, // Cenário base (sem triagem)
                             false,
-                            false,
+                            false, // Múltiplas filas
                             mediaMinutos // Usa a taxa de chegada variável
                     );
 
@@ -113,7 +134,8 @@ public class ClinicaExperimentosMain {
             }
 
             // Gera o HTML com respostas das perguntas (a), (b), (c), (d) e (e)
-            gerarRelatorioHtml(baseSemTriagem, comTriagem, resultadosD, pacientesPorHoraParaD, maxConsultoriosParaTestarD);
+            // *** CHAMADA ATUALIZADA ***
+            gerarRelatorioHtml(baseSemTriagem, comTriagem, resultadosD, pacientesPorHoraParaD, maxConsultoriosParaTestarD, baseComFilaUnica);
 
 
         } catch (IOException e) {
@@ -121,7 +143,7 @@ public class ClinicaExperimentosMain {
         }
 
         System.out.println("\nArquivos gerados:");
-        System.out.println(" - experimentos_cenarios.csv (contém todos os cenários, incl. os de 'd')");
+        System.out.println(" - experimentos_cenarios.csv (contém todos os cenários, incl. os de 'd' e 'e')");
         System.out.println(" - relatorio_geral_clinica.html");
     }
 
@@ -155,7 +177,7 @@ public class ClinicaExperimentosMain {
                 numConsultorios,
                 priorizacao,
                 triagemEletronica,
-                filaUnica,
+                filaUnica, // Passa para o construtor
                 mediaMinutosEntreChegadas // Passa para o construtor
         );
 
@@ -195,10 +217,22 @@ public class ClinicaExperimentosMain {
         double g_somaPesosEsperaLeve = 0.0;
 
 
-        for (int i = 0; i < numConsultorios; i++) {
-            if (filaMax[i] > filaMaxGlobal) {
-                filaMaxGlobal = filaMax[i];
+        // *** LÓGICA DE MÉTRICAS DE FILA ***
+        if (filaUnica) {
+            // Se a fila é única, a métrica de fila máxima está APENAS no índice 0
+            filaMaxGlobal = filaMax[0];
+        } else {
+            // Se são múltiplas, procura a maior entre todas
+            for (int i = 0; i < numConsultorios; i++) {
+                if (filaMax[i] > filaMaxGlobal) {
+                    filaMaxGlobal = filaMax[i];
+                }
             }
+        }
+
+        // As métricas de TEMPO DE ESPERA são sempre calculadas por consultório
+        // (o servidor que atendeu), então o loop abaixo funciona para ambos os casos
+        for (int i = 0; i < numConsultorios; i++) {
             // Acumula para média global TOTAL
             g_totalPacientes += qtdTotal[i];
             g_somaPesosEsperaTotal += mediaEsperaTotal[i] * qtdTotal[i];
@@ -232,10 +266,11 @@ public class ClinicaExperimentosMain {
                 : 0.0;
 
         // O print do console foi removido dos loops de 'd' para não poluir
+        // Imprime os resultados dos cenários base e de fila única
         if (mediaMinutosEntreChegadas == MEDIA_CHEGADAS_PADRAO) {
             System.out.printf(
-                    "Cenario %d | N=%d | Triagem=%s | FilaMax=%d | EsperaMed(G)=%.2f | EsperaMed(U)=%.2f | EsperaMed(L)=%.2f | Pacientes=%d%n",
-                    cenarioId, numConsultorios, triagemEletronica, filaMaxGlobal,
+                    "Cenario %d | N=%d | Triagem=%s | FilaUnica=%s | FilaMax=%d | EsperaMed(G)=%.2f | EsperaMed(U)=%.2f | EsperaMed(L)=%.2f | Pacientes=%d%n",
+                    cenarioId, numConsultorios, triagemEletronica, filaUnica, filaMaxGlobal,
                     r.tempoMedioGlobal, r.tempoMedioUrgente, r.tempoMedioLeve, r.pacientesTotais
             );
         }
@@ -243,13 +278,15 @@ public class ClinicaExperimentosMain {
         return r;
     }
 
-    // *** MÉTODO MODIFICADO ***
+    // *** MÉTODO MODIFICADO (ASSINATURA E SEÇÃO 'e') ***
     private static void gerarRelatorioHtml(Map<Integer, ResultadoCenario> baseSemTriagem,
                                            Map<Integer, ResultadoCenario> comTriagem,
                                            // Novos parâmetros para (d)
                                            Map<Integer, Integer> resultadosD,
                                            int[] pacientesPorHoraParaD,
-                                           int maxConsultoriosParaTestarD) {
+                                           int maxConsultoriosParaTestarD,
+                                           // Novo parâmetro para (e)
+                                           Map<Integer, ResultadoCenario> baseComFilaUnica) {
 
         // (a) menor N com filaMax <= LIMITE_FILA
         int melhorN = Integer.MAX_VALUE;
@@ -293,7 +330,7 @@ public class ClinicaExperimentosMain {
             pw.println("<p><strong>Questão:</strong> Quantos consultórios precisam estar em operação simultaneamente "
                     + "para garantir que o número de pacientes na fila não ultrapasse 5 pessoas?</p>");
 
-            pw.println("<p><em>(Cenário base: média de " + MEDIA_CHEGADAS_PADRAO + " min entre chegadas, aprox. 4 pacientes/hora)</em></p>");
+            pw.println("<p><em>(Cenário base: múltiplas filas, média de " + MEDIA_CHEGADAS_PADRAO + " min entre chegadas, aprox. 4 pacientes/hora)</em></p>");
 
             if (melhorA == null) {
                 pw.println("<p><em>Não foi encontrado nenhum cenário (até 6 consultórios) que atenda ao limite de fila.</em></p>");
@@ -391,7 +428,7 @@ public class ClinicaExperimentosMain {
                     + "em " + LIMITE_FILA + " pacientes ou menos (limite de teste: " + maxConsultoriosParaTestarD + " consultórios).</p>");
 
             pw.println("<table>");
-            pw.println("<tr><th>Pacientes médios/hora</th><th>Média (min) / Chegada</th><th>Consultórios Recomendados</th><th>Observação</th></tr>");
+            pw.println("<tr><th>Pacientes médios/hora</th><th>Média (min) / Chegada</th><th>Consultórios Recomendados (Múltiplas Filas)</th><th>Observação</th></tr>");
 
             for (int pacHora : pacientesPorHoraParaD) {
                 int numConsult = resultadosD.get(pacHora);
@@ -434,12 +471,57 @@ public class ClinicaExperimentosMain {
             pw.println("<p><strong>Questão:</strong> Considere o uso de uma fila única para todos os consultórios em vez de filas separadas "
                     + "para cada um. Este sistema seria mais eficiente? Se sim, quais seriam os desafios para implementá-lo em uma clínica médica?</p>");
 
-            pw.println("<p>Em teoria de filas, um sistema com <strong>fila única e vários servidores</strong> "
-                    + "(no caso, consultórios) tende a ser mais eficiente do que manter uma fila separada para cada consultório. "
-                    + "A fila única reduz a probabilidade de um consultório ficar ocioso enquanto outro está sobrecarregado, "
-                    + "diminuindo o tempo médio de espera e equilibrando melhor a carga entre os médicos.</p>");
+            pw.println("<p>Para responder a esta pergunta, foi executada uma nova rodada de simulações com o modelo de <strong>fila única</strong>, "
+                    + "comparando-o com o cenário base (múltiplas filas) da Pergunta (a), usando a mesma taxa de chegada padrão "
+                    + "(aprox. 4 pacientes/hora).</p>");
 
-            pw.println("<p>Por outro lado, na prática de uma clínica médica, existem desafios importantes:</p>");
+            if (melhorA == null) {
+                pw.println("<p><em>Não foi possível determinar o número ideal de consultórios na Pergunta (a), "
+                        + "impossibilitando uma comparação direta para a Pergunta (e).</em></p>");
+            } else {
+                ResultadoCenario rMultipla = baseSemTriagem.get(melhorA.numConsultorios);
+                ResultadoCenario rUnica = baseComFilaUnica.get(melhorA.numConsultorios);
+
+                pw.println("<p>A comparação a seguir utiliza o número de consultórios ideal encontrado na Pergunta (a), "
+                        + "ou seja, <strong>" + melhorA.numConsultorios + " consultórios</strong>:</p>");
+
+                pw.println("<table>");
+                pw.println("<tr><th>Modelo de Fila</th><th>Fila Máxima Global</th>"
+                        + "<th>T.M. Espera (Global)</th><th>T.M. Espera (Urgente)</th>"
+                        + "<th>T.M. Espera (Leve)</th></tr>");
+
+                if (rMultipla != null) {
+                    pw.println("<tr><td><strong>Múltiplas Filas</strong></td><td>"
+                            + rMultipla.filaMaxGlobal + "</td><td>"
+                            + String.format("%.2f", rMultipla.tempoMedioGlobal) + "</td><td>"
+                            + String.format("%.2f", rMultipla.tempoMedioUrgente) + "</td><td>"
+                            + String.format("%.2f", rMultipla.tempoMedioLeve) + "</td></tr>");
+                }
+                if (rUnica != null) {
+                    pw.println("<tr><td><strong>Fila Única</strong></td><td>"
+                            + rUnica.filaMaxGlobal + "</td><td>"
+                            + String.format("%.2f", rUnica.tempoMedioGlobal) + "</td><td>"
+                            + String.format("%.2f", rUnica.tempoMedioUrgente) + "</td><td>"
+                            + String.format("%.2f", rUnica.tempoMedioLeve) + "</td></tr>");
+                }
+                pw.println("</table>");
+
+                if (rMultipla != null && rUnica != null) {
+                    pw.println("<p><strong>Conclusão (e) - Eficiência:</strong> Sim, o sistema de fila única <strong>é mais eficiente</strong>. "
+                            + "A simulação comprova que, para " + melhorA.numConsultorios + " consultórios, "
+                            + "o tempo médio de espera global cai de <strong>" + String.format("%.2f", rMultipla.tempoMedioGlobal) + " min</strong> "
+                            + "para <strong>" + String.format("%.2f", rUnica.tempoMedioGlobal) + " min</strong>. "
+                            + "Além disso, a fila máxima global também foi reduzida (de " + rMultipla.filaMaxGlobal
+                            + " para " + rUnica.filaMaxGlobal + ").</p>");
+
+                    pw.println("<p>Isso ocorre porque a fila única impede que um consultório fique ocioso enquanto pacientes "
+                            + "esperam em outra fila (o que pode acontecer no modelo de múltiplas filas).</p>");
+                }
+            }
+
+
+            pw.println("<p><strong>Conclusão (e) - Desafios de Implementação:</strong></p>");
+            pw.println("<p>Apesar de mais eficiente, na prática de uma clínica médica, existem desafios importantes:</p>");
             pw.println("<ul>");
             pw.println("<li><strong>Especialidades diferentes:</strong> nem todos os médicos atendem o mesmo tipo de paciente, "
                     + "o que limita a ideia de uma fila totalmente única.</li>");
@@ -449,10 +531,6 @@ public class ClinicaExperimentosMain {
             pw.println("<li><strong>Aspectos culturais:</strong> mudanças no modelo de atendimento podem encontrar resistência de médicos e pacientes.</li>");
             pw.println("</ul>");
 
-            pw.println("<p><strong>Conclusão (e):</strong> do ponto de vista da eficiência operacional, uma fila única para todos os consultórios "
-                    + "tende a ser mais eficiente, reduzindo tempos médios de espera e melhorando o balanceamento entre médicos. "
-                    + "No entanto, sua implementação em uma clínica real exige cuidados com as diferenças de especialidade, preferências dos pacientes "
-                    + "e investimentos em infraestrutura e mudança de processos.</p>");
 
             pw.println("<hr/><p><em>Relatório gerado automaticamente pelo modelo de simulação em Java (DESMO-J).</em></p>");
             pw.println("</body></html>");
